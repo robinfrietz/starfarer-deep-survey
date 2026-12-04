@@ -1,0 +1,73 @@
+// Procedural WebAudio: every sound is synthesized, nothing is loaded. The
+// context wakes on the first player input, as browsers require.
+
+export function createAudio() {
+  let ctx = null;
+  let master = null;
+
+  function wake() {
+    if (ctx) {
+      if (ctx.state === 'suspended') ctx.resume();
+      return;
+    }
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      ctx = new AC();
+      master = ctx.createGain();
+      master.gain.value = 0.16;
+      master.connect(ctx.destination);
+    } catch {
+      ctx = null;
+    }
+  }
+
+  function tone(freq, seconds, type = 'sine', slideTo = null, gain = 1) {
+    if (!ctx || !master) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t + seconds);
+    env.gain.setValueAtTime(gain, t);
+    env.gain.exponentialRampToValueAtTime(0.001, t + seconds);
+    osc.connect(env);
+    env.connect(master);
+    osc.start(t);
+    osc.stop(t + seconds + 0.02);
+  }
+
+  function scan() {
+    tone(880, 0.5, 'sine', 1320, 0.7);
+    tone(1760, 0.35, 'triangle', 1760, 0.3);
+  }
+
+  function land() {
+    tone(196, 0.4, 'triangle', 98, 0.9);
+    tone(392, 0.25, 'sine', 392, 0.4);
+  }
+
+  function pickup() {
+    tone(660, 0.12, 'square', 660, 0.35);
+    tone(990, 0.18, 'square', 990, 0.3);
+  }
+
+  function alarm() {
+    tone(440, 0.16, 'sawtooth', 415, 0.5);
+    tone(440, 0.16, 'sawtooth', 415, 0.5);
+  }
+
+  function fanfare() {
+    tone(523, 0.3, 'triangle', 523, 0.6);
+    tone(659, 0.3, 'triangle', 659, 0.6);
+    tone(784, 0.5, 'triangle', 784, 0.7);
+  }
+
+  function dock() {
+    tone(330, 0.3, 'sine', 330, 0.5);
+    tone(495, 0.4, 'sine', 495, 0.5);
+  }
+
+  return { wake, scan, land, pickup, alarm, fanfare, dock };
+}

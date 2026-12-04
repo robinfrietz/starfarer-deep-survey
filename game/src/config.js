@@ -13,47 +13,62 @@ export const HAZARD_COUNT = 9;
 
 export const SHIP = {
   radius: 14,
-  thrust: 150,
-  boostThrust: 260,
-  turnRate: 3.4,
-  drag: 0.35,
+  thrust: 160,
+  boostThrust: 285,
+  turnRate: 3.6,
+  drag: 0.32,
   maxSpeed: 340,
+  // Boost is now a real gear, not just harder thrust: it lifts the speed cap
+  // but its burn grows with speed (see ship.js), so early hops stay cheap
+  // while long boosted crossings deep in the chart get expensive.
+  boostMaxSpeed: 470,
   fuelMax: 100,
   hullMax: 100,
   cargoMax: 120,
-  fuelPerThrust: 2.6,
-  fuelPerBoost: 6.5,
-  scanRange: 300,
-  landRange: 120,
-  landSpeed: 90,
+  fuelPerThrust: 2.0,
+  fuelPerBoost: 7.8,
+  scanRange: 340,
+  landRange: 130,
+  landSpeed: 105,
   dockRange: 150,
 };
 
+// Hazard pressure scales with distance from home (main.js): the first systems
+// brush the hull, the far chart — where the relics sit — bites much harder.
+export const HAZARD = {
+  radiationDps: 3.0,
+  asteroidDps: 2.1,
+  farScalePer1000u: 0.22,
+  maxFarScale: 2.2,
+};
+
 export const ECONOMY = {
-  startCredits: 240,
-  mineralPrice: 3,
-  dataPrice: 9,
+  startCredits: 320,
+  mineralPrice: 4,
+  dataPrice: 10,
   fuelPrice: 2,
-  repairPrice: 4,
-  scanData: 6,
-  anomalyData: 26,
-  relicData: 60,
+  repairPrice: 3,
+  scanData: 7,
+  anomalyData: 28,
+  relicData: 65,
 };
 
 export const UPGRADES = [
-  { id: 'engine', name: 'Ion Engine Mk II', cost: 260, blurb: '+40% thrust, thriftier burn' },
-  { id: 'cargo', name: 'Cargo Bay Extension', cost: 220, blurb: '+120 cargo hold' },
-  { id: 'shield', name: 'Radiation Shielding', cost: 300, blurb: 'Half hazard damage' },
-  { id: 'scanner', name: 'Deep Scanner Array', cost: 340, blurb: '+80% scan range, richer data' },
+  { id: 'engine', name: 'Ion Engine Mk II', cost: 300, blurb: '+40% thrust, thriftier burn' },
+  { id: 'cargo', name: 'Cargo Bay Extension', cost: 240, blurb: '+120 cargo hold' },
+  { id: 'shield', name: 'Radiation Shielding', cost: 340, blurb: 'Half hazard damage' },
+  { id: 'scanner', name: 'Deep Scanner Array', cost: 390, blurb: '+80% scan range, richer data' },
 ];
 
+// Yields reward the trip out: common early worlds pay a fair first haul, while
+// volcanic/ocean worlds — rarer far out — carry the cargo that funds upgrades.
 export const PLANET_TYPES = [
-  { id: 'verdant', label: 'Verdant', hue: 130, minerals: [18, 46], data: [4, 12], flavor: 'Oxygen-rich jungles under twin moons' },
-  { id: 'desert', label: 'Desert', hue: 38, minerals: [26, 60], data: [2, 8], flavor: 'Glass dunes and buried riverbeds' },
-  { id: 'frozen', label: 'Frozen', hue: 200, minerals: [14, 38], data: [6, 16], flavor: 'Methane seas locked in blue ice' },
-  { id: 'volcanic', label: 'Volcanic', hue: 12, minerals: [34, 74], data: [2, 7], flavor: 'Lava plains rich in heavy ores' },
-  { id: 'ocean', label: 'Ocean', hue: 218, minerals: [10, 30], data: [8, 20], flavor: 'A world-spanning sea, no land in sight' },
-  { id: 'barren', label: 'Barren', hue: 270, minerals: [8, 26], data: [3, 10], flavor: 'Cratered rock, silent and airless' },
+  { id: 'verdant', label: 'Verdant', hue: 130, minerals: [22, 52], data: [5, 14], flavor: 'Oxygen-rich jungles under twin moons' },
+  { id: 'desert', label: 'Desert', hue: 38, minerals: [28, 64], data: [2, 9], flavor: 'Glass dunes and buried riverbeds' },
+  { id: 'frozen', label: 'Frozen', hue: 200, minerals: [16, 42], data: [7, 18], flavor: 'Methane seas locked in blue ice' },
+  { id: 'volcanic', label: 'Volcanic', hue: 12, minerals: [38, 82], data: [2, 8], flavor: 'Lava plains rich in heavy ores' },
+  { id: 'ocean', label: 'Ocean', hue: 218, minerals: [12, 34], data: [10, 24], flavor: 'A world-spanning sea, no land in sight' },
+  { id: 'barren', label: 'Barren', hue: 270, minerals: [10, 30], data: [3, 11], flavor: 'Cratered rock, silent and airless' },
 ];
 
 export const CHARTER = [

@@ -17,6 +17,7 @@ export function createShip(home) {
     credits: ECONOMY.startCredits,
     thrusting: false,
     boosting: false,
+    speed: 0,
     strandedFor: 0,
     upgrades: new Set(),
   };
@@ -44,10 +45,18 @@ export function createShip(home) {
     if (wanted > 0.01 && ship.fuel > 0) {
       const nx = thrustX / wanted;
       const ny = thrustY / wanted;
-      const power = boost ? s.boostThrust : s.thrust;
+      // Low-fuel fade: below 15 fuel the drive sputters at 80% power instead
+      // of cutting out dead, so a careful pilot can still limp to a station.
+      const fade = ship.fuel < 15 ? 0.8 : 1;
+      const power = (boost ? s.boostThrust : s.thrust) * fade;
       ship.vx += nx * power * dt;
       ship.vy += ny * power * dt;
-      const burn = (boost ? SHIP.fuelPerBoost : SHIP.fuelPerThrust) * s.fuelBurn * dt;
+      // Boost burn is non-linear: holding boost near top speed costs up to
+      // 60% more per second than tapping it from rest. Cruise stays flat and
+      // cheap, which keeps early surveying forgiving.
+      const speedNow = Math.hypot(ship.vx, ship.vy);
+      const boostTax = boost ? 1 + 0.6 * Math.min(1, speedNow / SHIP.boostMaxSpeed) : 1;
+      const burn = (boost ? SHIP.fuelPerBoost * boostTax : SHIP.fuelPerThrust) * s.fuelBurn * dt;
       ship.fuel = Math.max(0, ship.fuel - burn);
       ship.thrusting = true;
       ship.boosting = boost;
@@ -61,17 +70,21 @@ export function createShip(home) {
     ship.vx *= drag;
     ship.vy *= drag;
     const speed = Math.hypot(ship.vx, ship.vy);
-    if (speed > SHIP.maxSpeed) {
-      ship.vx = (ship.vx / speed) * SHIP.maxSpeed;
-      ship.vy = (ship.vy / speed) * SHIP.maxSpeed;
+    // Boost lifts the cap to boostMaxSpeed; releasing boost lets drag bleed
+    // the extra speed off naturally instead of snapping back to cruise cap.
+    const cap = ship.boosting ? SHIP.boostMaxSpeed : Math.max(SHIP.maxSpeed, speed - 220 * dt);
+    if (speed > cap) {
+      ship.vx = (ship.vx / speed) * cap;
+      ship.vy = (ship.vy / speed) * cap;
     }
+    ship.speed = Math.hypot(ship.vx, ship.vy);
     ship.x += ship.vx * dt;
     ship.y += ship.vy * dt;
     ship.x = Math.min(CHART.width - 40, Math.max(40, ship.x));
     ship.y = Math.min(CHART.height - 40, Math.max(40, ship.y));
-    if (ship.fuel <= 0 && speed < 12) ship.strandedFor += dt;
+    if (ship.fuel <= 0 && ship.speed < 12) ship.strandedFor += dt;
     else ship.strandedFor = 0;
-    return speed;
+    return ship.speed;
   }
 
   function damage(amount) {

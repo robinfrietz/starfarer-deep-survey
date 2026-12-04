@@ -36,12 +36,17 @@ export function stageShot(name, worldCtl, shipCtl) {
   const volcanic = world.planets.find((p) => p.type === 'volcanic') ?? world.planets[1];
 
   if (name === 'play') {
-    ship.x = verdant.x - 210;
-    ship.y = verdant.y + 130;
-    ship.vx = 90;
-    ship.vy = -40;
-    ship.angle = -0.5;
+    // Cover staging: ship boosting in from the left toward a big named
+    // verdant world centre-right, star clear of the ship label, scan ring
+    // mid-expansion, log and charter already showing real progress.
+    ship.x = verdant.x - 300;
+    ship.y = verdant.y + 40;
+    ship.vx = 210;
+    ship.vy = -25;
+    ship.speed = Math.hypot(ship.vx, ship.vy);
+    ship.angle = -0.12;
     ship.thrusting = true;
+    ship.boosting = true;
     ship.fuel = 68;
     ship.hull = 84;
     ship.cargo = 74;
@@ -54,21 +59,24 @@ export function stageShot(name, worldCtl, shipCtl) {
     for (const planet of near) scanPlanet(world, ship, planet, addLog);
     addLog('Docked at Haven Dock: sold 74 minerals, refueled, hull patched.', 'info');
     world.counters.farthest = 2350;
-    world.scanPulse = { x: ship.x, y: ship.y, r: 150, max: 300 };
+    world.scanPulse = { x: ship.x, y: ship.y, r: 165, max: 340 };
     return { screen: SCREEN_PLAY, best: 12, hint: 'E — scan planet · F — land (slow down) · Shift — boost', dockStation: null, endReason: '' };
   }
 
   if (name === 'land') {
-    ship.x = volcanic.x - 95;
-    ship.y = volcanic.y + 55;
+    ship.x = volcanic.x - 190;
+    ship.y = volcanic.y + 95;
     ship.vx = 12;
     ship.vy = -6;
+    ship.speed = Math.hypot(ship.vx, ship.vy);
     ship.angle = 0.4;
+    ship.thrusting = true;
     ship.fuel = 54;
     ship.hull = 71;
     ship.cargo = 96;
     ship.dataCores = 57;
     ship.credits = 768;
+    world.scanPulse = { x: ship.x, y: ship.y, r: 90, max: 340 };
     discoverAround(world, ship.x, ship.y, 2000);
     scanPlanet(world, ship, volcanic, addLog);
     const others = world.planets.filter((p) => p !== volcanic).slice(0, 5);

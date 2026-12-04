@@ -69,5 +69,33 @@ export function createAudio() {
     tone(495, 0.4, 'sine', 495, 0.5);
   }
 
-  return { wake, scan, land, pickup, alarm, fanfare, dock };
+  // Boost ignition: a short rising whoosh so the speed gear is heard, not
+  // just seen. Throttled by the caller to once per boost press.
+  function boost() {
+    tone(180, 0.28, 'sawtooth', 520, 0.32);
+    tone(360, 0.22, 'triangle', 720, 0.22);
+  }
+
+  // Low-fuel / low-hull warning: two soft beeps, distinct from the hazard
+  // alarm so the pilot learns which gauge is crying.
+  function warning() {
+    tone(740, 0.12, 'sine', 740, 0.45);
+    tone(740, 0.12, 'sine', 740, 0.45);
+  }
+
+  // Relic signature: a bright four-note arpeggio that stands apart from the
+  // generic charter fanfare.
+  function relic() {
+    tone(880, 0.22, 'triangle', 880, 0.55);
+    tone(1108, 0.22, 'triangle', 1108, 0.55);
+    tone(1318, 0.3, 'triangle', 1318, 0.6);
+    tone(1760, 0.45, 'sine', 1760, 0.5);
+  }
+
+  function upgrade() {
+    tone(587, 0.18, 'square', 587, 0.3);
+    tone(880, 0.28, 'square', 880, 0.3);
+  }
+
+  return { wake, scan, land, pickup, alarm, fanfare, dock, boost, warning, relic, upgrade };
 }

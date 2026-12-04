@@ -6,7 +6,7 @@
 // that scene instead of running the loop, paints it twice and sets
 // window.__shotReady for a screenshot.
 
-import { BEST_KEY, ECONOMY, SHIP, STEP, UPGRADES } from './config.js';
+import { BEST_KEY, ECONOMY, HAZARD, SHIP, STEP, UPGRADES } from './config.js';
 import { createRandom } from './random.js';
 import { createWorld } from './world.js';
 import { createShip } from './ship.js';
@@ -80,6 +80,9 @@ function runGame() {
   let accumulator = 0;
   let last = performance.now();
   let hazardWarnedAt = -10;
+  let wasBoosting = false;
+  let lowFuelWarned = false;
+  let lowHullWarned = false;
 
   function hintFor() {
     const stats = shipCtl.stats();
@@ -123,7 +126,7 @@ function runGame() {
     if (planet.relic) {
       worldCtl.addLog(`RELIC SIGNATURE on ${planet.name}: ${planet.relic}! Land to recover it.`, 'mission');
       worldCtl.announce(`Relic signature: ${planet.relic}`, 5);
-      audio.fanfare();
+      audio.relic();
     } else {
       worldCtl.announce(`Surveyed ${planet.name}`, 3);
     }
@@ -170,7 +173,7 @@ function runGame() {
       ship.dataCores += ECONOMY.relicData;
       worldCtl.addLog(`${planet.relic} recovered! (${world.counters.relics}/3) Return it to any station.`, 'mission');
       worldCtl.announce(`${planet.relic} aboard!`, 5);
-      audio.fanfare();
+      audio.relic();
     } else {
       worldCtl.announce(`Landed on ${planet.name}`, 3);
       audio.pickup();
@@ -215,7 +218,7 @@ function runGame() {
         ship.credits -= upgrade.cost;
         ship.upgrades.add(upgrade.id);
         worldCtl.addLog(`Installed ${upgrade.name} at ${dockStation.name}.`, 'mission');
-        audio.fanfare();
+        audio.upgrade();
       }
     }
     missions.check(world.counters, ship, worldCtl.addLog, worldCtl.announce);
@@ -252,9 +255,21 @@ function runGame() {
     const fromHome = Math.hypot(ship.x - world.home.x, ship.y - world.home.y);
     if (fromHome > world.counters.farthest) world.counters.farthest = fromHome;
 
+    // Boost ignition cue, once per press (not per step).
+    if (ship.boosting && !wasBoosting) audio.boost();
+    wasBoosting = ship.boosting;
+    // One warning beep per gauge per crossing; re-arms after refuel/repair.
+    if (ship.fuel < 20 && !lowFuelWarned) { lowFuelWarned = true; audio.warning(); worldCtl.addLog('Fuel below 20 — plot a course to a station.', 'danger'); }
+    if (ship.fuel >= 35) lowFuelWarned = false;
+    if (ship.hull < 25 && !lowHullWarned) { lowHullWarned = true; audio.warning(); worldCtl.addLog('Hull below 25% — find a station and repair.', 'danger'); }
+    if (ship.hull >= 40) lowHullWarned = false;
+
     const hazard = worldCtl.hazardAt(ship.x, ship.y);
     if (hazard) {
-      shipCtl.damage(dt * (hazard.kind === 'radiation' ? 3.2 : 2.2));
+      // Far-chart hazards bite harder: +22% damage per 1,000u from home,
+      // capped at 2.2x, so the relic run needs shielding or a careful route.
+      const farScale = Math.min(HAZARD.maxFarScale, 1 + (fromHome / 1000) * HAZARD.farScalePer1000u);
+      shipCtl.damage(dt * (hazard.kind === 'radiation' ? HAZARD.radiationDps : HAZARD.asteroidDps) * farScale);
       if (world.time - hazardWarnedAt > 4) {
         hazardWarnedAt = world.time;
         worldCtl.addLog(hazard.kind === 'radiation' ? 'Radiation storm is eating the hull!' : 'Asteroid impacts on the hull!', 'danger');

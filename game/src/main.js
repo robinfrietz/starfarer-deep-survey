@@ -2,11 +2,11 @@
 // landing, docking and the charter are checked every step. Screens: title,
 // play, paused, docked, star chart, game over and victory.
 //
-// ?seed=N fixes the chart. ?shot=title|play|land|chart (with &seed=N) stages
-// that scene instead of running the loop, paints it twice and sets
+// ?seed=N fixes the chart. ?shot=title|play|land|dock|chart (with &seed=N)
+// stages that scene instead of running the loop, paints it twice and sets
 // window.__shotReady for a screenshot.
 
-import { BEST_KEY, ECONOMY, HAZARD, SHIP, STEP, UPGRADES } from './config.js';
+import { BEST_KEY, CHART, ECONOMY, EVENTS, HAZARD, SHIP, SKIM, STEP, TOXIC, UPGRADES } from './config.js';
 import { createRandom } from './random.js';
 import { createWorld } from './world.js';
 import { createShip } from './ship.js';
@@ -83,20 +83,63 @@ function runGame() {
   let wasBoosting = false;
   let lowFuelWarned = false;
   let lowHullWarned = false;
+  let lastSkimCueAt = -10;
+
+  // Nearest planet matching a rule (unscanned, landable, gas giant…), so a
+  // worked-out neighbour never blocks the scan/land/skim the player means.
+  function nearestOf(predicate, maxDist) {
+    let best = null;
+    let bestD = maxDist * maxDist;
+    for (const p of world.planets) {
+      if (!predicate(p)) continue;
+      const d = (p.x - ship.x) ** 2 + (p.y - ship.y) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
 
   function hintFor() {
     const stats = shipCtl.stats();
     const station = worldCtl.nearestStation(ship.x, ship.y, SHIP.dockRange);
     if (station) return `R — dock at ${station.name}`;
-    const planet = worldCtl.nearestPlanet(ship.x, ship.y, stats.scanRange);
-    if (planet && !planet.scanned) return `E — scan ${planet.name}`;
-    if (planet && planet.scanned && !planet.landed) {
-      const speed = Math.hypot(ship.vx, ship.vy);
-      const dist = Math.hypot(planet.x - ship.x, planet.y - ship.y);
-      if (dist < SHIP.landRange + planet.radius) {
-        return speed < SHIP.landSpeed ? `F — land on ${planet.name}` : `Slow down to land on ${planet.name}`;
+    const ev = world.activeEvent;
+    if (ev && ev.kind === 'comet' && !ev.scanned) {
+      const d = Math.hypot(ev.x - ship.x, ev.y - ship.y);
+      if (d < stats.scanRange) return 'E — scan the comet for a data haul';
+    }
+    const wreck = worldCtl.nearestWreck(ship.x, ship.y, SHIP.salvageRange);
+    if (wreck) return 'E — salvage the derelict';
+    const speed = Math.hypot(ship.vx, ship.vy);
+    // A scanned world in landing reach outranks everything else nearby.
+    const landTarget = nearestOf((p) => p.landable && p.scanned && !p.landed, SHIP.landRange + 64);
+    if (landTarget) {
+      const dist = Math.hypot(landTarget.x - ship.x, landTarget.y - ship.y);
+      if (dist < SHIP.landRange + landTarget.radius) {
+        if (speed >= SHIP.landSpeed) return `Slow down to land on ${landTarget.name}`;
+        return landTarget.type === 'toxic'
+          ? `F — land on ${landTarget.name} (toxic air — hull damage)`
+          : `F — land on ${landTarget.name}`;
       }
-      return `${planet.name}: ${planet.minerals} minerals — fly close and slow, then F`;
+      return `${landTarget.name}: ${landTarget.minerals} minerals — fly close and slow, then F`;
+    }
+    const giant = nearestOf((p) => p.type === 'gasgiant', stats.scanRange);
+    if (giant) {
+      const dist = Math.hypot(giant.x - ship.x, giant.y - ship.y);
+      if (dist < giant.radius + SKIM.pad) {
+        if (ship.fuel >= SHIP.fuelMax) return `${giant.name}: tank full — no need to skim`;
+        return speed < SKIM.maxSpeed ? `Skimming ${giant.name} — scooping fuel` : `Slow down to skim ${giant.name}`;
+      }
+    }
+    const fresh = nearestOf((p) => !p.scanned, stats.scanRange);
+    if (fresh) return `E — scan ${fresh.name}`;
+    if (giant) return `${giant.name}: gas giant — fly close and slow to skim fuel`;
+    // The distress beacon only owns the hint bar when nothing nearer calls.
+    if (ev && ev.kind === 'distress') {
+      const d = Math.round(Math.hypot(ev.x - ship.x, ev.y - ship.y));
+      if (d > EVENTS.distressRange) return `Distress beacon ${d}u away — fly to the marker`;
     }
     if (ship.fuel < 20) return 'Fuel low — find a station (blue squares on radar)';
     return '';
@@ -104,15 +147,43 @@ function runGame() {
 
   function doScan() {
     const stats = shipCtl.stats();
-    const planet = worldCtl.nearestPlanet(ship.x, ship.y, stats.scanRange);
     world.scanPulse = { x: ship.x, y: ship.y, r: 10, max: stats.scanRange };
     audio.scan();
-    if (!planet) {
-      worldCtl.announce('Scan complete: nothing in range', 2.5);
+    // A comet in scan range outranks everything: one scan, one big data haul.
+    const ev = world.activeEvent;
+    if (ev && ev.kind === 'comet' && !ev.scanned) {
+      const d = Math.hypot(ev.x - ship.x, ev.y - ship.y);
+      if (d < stats.scanRange) {
+        ev.scanned = true;
+        const data = Math.round(EVENTS.cometData * stats.dataBonus);
+        ship.dataCores += data;
+        worldCtl.addLog(`Comet scanned mid-flight — pristine ice data. +${data} data cores.`, 'find');
+        worldCtl.announce('Comet data secured', 3);
+        audio.relic();
+        return;
+      }
+    }
+    // Derelict salvage: one scan strips the wreck for credits and data.
+    // Same reach the hint bar promises (SHIP.salvageRange), scanner or not.
+    const wreck = worldCtl.nearestWreck(ship.x, ship.y, SHIP.salvageRange);
+    if (wreck) {
+      wreck.salvaged = true;
+      world.counters.salvaged += 1;
+      ship.credits += wreck.credits;
+      world.counters.creditsEarned += wreck.credits;
+      ship.dataCores += wreck.data;
+      worldCtl.addLog(`Salvaged derelict: +${wreck.credits} cr, +${wreck.data} data cores. (${world.counters.salvaged} wrecks)`, 'find');
+      worldCtl.announce('Derelict salvaged', 3);
+      audio.salvage();
+      missions.check(world.counters, ship, worldCtl.addLog, worldCtl.announce);
       return;
     }
-    if (planet.scanned) {
-      worldCtl.announce(`${planet.name} already surveyed`, 2.5);
+    // Scan the nearest *unscanned* world: a surveyed neighbour in range
+    // must not eat the pulse meant for the fresh planet beside it.
+    const planet = nearestOf((p) => !p.scanned, stats.scanRange);
+    if (!planet) {
+      const any = worldCtl.nearestPlanet(ship.x, ship.y, stats.scanRange);
+      worldCtl.announce(any ? `${any.name} already surveyed` : 'Scan complete: nothing in range', 2.5);
       return;
     }
     planet.scanned = true;
@@ -134,8 +205,14 @@ function runGame() {
   }
 
   function doLand() {
-    const planet = worldCtl.nearestPlanet(ship.x, ship.y, SHIP.landRange + 40);
-    if (!planet) return;
+    // Land on the nearest world that has a surface; a gas giant drifting
+    // closer must not veto the landing next door.
+    const planet = nearestOf((p) => p.landable, SHIP.landRange + 64);
+    if (!planet) {
+      const giant = nearestOf((p) => !p.landable, SHIP.landRange + 64);
+      if (giant) worldCtl.announce('Gas giant — no surface. Skim the atmosphere for fuel.', 3);
+      return;
+    }
     const dist = Math.hypot(planet.x - ship.x, planet.y - ship.y);
     const speed = Math.hypot(ship.vx, ship.vy);
     if (!planet.scanned) {
@@ -168,6 +245,12 @@ function runGame() {
     audio.land();
     worldCtl.addLog(`Landed on ${planet.name}: +${hauled} minerals, +${data} data cores.`, 'find');
     if (hauled < planet.minerals) worldCtl.addLog('Cargo hold full — sell at a station to haul more.', 'danger');
+    if (planet.type === 'toxic') {
+      // Corrosive air: the richest ore in the chart, paid for in hull.
+      shipCtl.damage(TOXIC.damage);
+      worldCtl.addLog(`Toxic atmosphere scorched the hull on ${planet.name} (-${TOXIC.damage} hull).`, 'danger');
+      audio.alarm();
+    }
     if (planet.relic) {
       world.counters.relics += 1;
       ship.dataCores += ECONOMY.relicData;
@@ -180,41 +263,71 @@ function runGame() {
     }
   }
 
+  function stationPrices(station) {
+    return {
+      mineral: Math.max(1, Math.round(ECONOMY.mineralPrice * station.mineralMult)),
+      data: Math.max(1, Math.round(ECONOMY.dataPrice * station.dataMult)),
+    };
+  }
+
   function doDockAction(key) {
+    const prices = stationPrices(dockStation);
     if (key === '1') {
-      const gain = ship.cargo * ECONOMY.mineralPrice;
-      world.counters.mineralsSold += ship.cargo;
-      ship.credits += gain;
-      world.counters.creditsEarned += gain;
-      worldCtl.addLog(`Sold minerals at ${dockStation.name}: +${gain} cr.`, 'info');
-      ship.cargo = 0;
-      audio.pickup();
+      if (ship.cargo <= 0) {
+        worldCtl.announce('Cargo hold empty — nothing to sell', 2.5);
+      } else {
+        const gain = ship.cargo * prices.mineral;
+        world.counters.mineralsSold += ship.cargo;
+        ship.credits += gain;
+        world.counters.creditsEarned += gain;
+        worldCtl.addLog(`Sold minerals at ${dockStation.name} (${prices.mineral} cr/unit): +${gain} cr.`, 'info');
+        ship.cargo = 0;
+        audio.pickup();
+      }
     } else if (key === '2') {
-      const gain = ship.dataCores * ECONOMY.dataPrice;
-      world.counters.dataSold += ship.dataCores;
-      ship.credits += gain;
-      world.counters.creditsEarned += gain;
-      worldCtl.addLog(`Sold data cores at ${dockStation.name}: +${gain} cr.`, 'info');
-      ship.dataCores = 0;
-      audio.pickup();
+      if (ship.dataCores <= 0) {
+        worldCtl.announce('No data cores aboard', 2.5);
+      } else {
+        const gain = ship.dataCores * prices.data;
+        world.counters.dataSold += ship.dataCores;
+        ship.credits += gain;
+        world.counters.creditsEarned += gain;
+        worldCtl.addLog(`Sold data cores at ${dockStation.name} (${prices.data} cr/unit): +${gain} cr.`, 'info');
+        ship.dataCores = 0;
+        audio.pickup();
+      }
     } else if (key === '3') {
       const cost = 25 * ECONOMY.fuelPrice;
-      if (ship.credits >= cost && ship.fuel < SHIP.fuelMax) {
+      if (ship.fuel >= SHIP.fuelMax) {
+        worldCtl.announce('Fuel tank already full', 2.5);
+      } else if (ship.credits < cost) {
+        worldCtl.announce(`Refuel costs ${cost} cr — not enough credits`, 2.5);
+      } else {
         ship.credits -= cost;
         ship.fuel = Math.min(SHIP.fuelMax, ship.fuel + 25);
         audio.dock();
       }
     } else if (key === '4') {
       const cost = 25 * ECONOMY.repairPrice;
-      if (ship.credits >= cost && ship.hull < SHIP.hullMax) {
+      if (ship.hull >= SHIP.hullMax) {
+        worldCtl.announce('Hull already at full strength', 2.5);
+      } else if (ship.credits < cost) {
+        worldCtl.announce(`Repair costs ${cost} cr — not enough credits`, 2.5);
+      } else {
         ship.credits -= cost;
         ship.hull = Math.min(SHIP.hullMax, ship.hull + 25);
         audio.dock();
       }
     } else {
-      const index = Number.parseInt(key, 10) - 5;
+      // Upgrade keys run 5-9, then 0 for the sixth berth.
+      const index = key === '0' ? 5 : Number.parseInt(key, 10) - 5;
       const upgrade = UPGRADES[index];
-      if (upgrade && !ship.upgrades.has(upgrade.id) && ship.credits >= upgrade.cost) {
+      if (!upgrade) return;
+      if (ship.upgrades.has(upgrade.id)) {
+        worldCtl.announce(`${upgrade.name} already installed`, 2.5);
+      } else if (ship.credits < upgrade.cost) {
+        worldCtl.announce(`${upgrade.name} costs ${upgrade.cost} cr — not enough credits`, 2.5);
+      } else {
         ship.credits -= upgrade.cost;
         ship.upgrades.add(upgrade.id);
         worldCtl.addLog(`Installed ${upgrade.name} at ${dockStation.name}.`, 'mission');
@@ -222,6 +335,100 @@ function runGame() {
       }
     }
     missions.check(world.counters, ship, worldCtl.addLog, worldCtl.announce);
+  }
+
+  function scheduleNextEvent() {
+    world.nextEventAt = world.time + EVENTS.minInterval + Math.random() * (EVENTS.maxInterval - EVENTS.minInterval);
+  }
+
+  function spawnEvent() {
+    const kinds = ['flare', 'distress', 'comet'];
+    const kind = kinds[Math.floor(Math.random() * kinds.length)];
+    if (kind === 'flare') {
+      world.activeEvent = { kind, until: world.time + EVENTS.flareDuration };
+      worldCtl.addLog('Solar flare! Radiation is rising across the whole chart.', 'danger');
+      worldCtl.announce('SOLAR FLARE — radiation rising', 5);
+    } else if (kind === 'distress') {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = 1400 + Math.random() * 1600;
+      const x = Math.min(CHART.width - 300, Math.max(300, ship.x + Math.cos(ang) * dist));
+      const y = Math.min(CHART.height - 300, Math.max(300, ship.y + Math.sin(ang) * dist));
+      const reward = Math.round(EVENTS.distressReward[0] + Math.random() * (EVENTS.distressReward[1] - EVENTS.distressReward[0]));
+      world.activeEvent = { kind, x, y, until: world.time + EVENTS.distressDuration, reward };
+      worldCtl.addLog(`Distress beacon picked up, ${Math.round(Math.hypot(x - ship.x, y - ship.y))}u away. Rescue pays ${reward} cr.`, 'mission');
+      worldCtl.announce('DISTRESS BEACON — fly to the marker', 5);
+    } else {
+      const ang = Math.random() * Math.PI * 2;
+      const speed = 120 + Math.random() * 80;
+      const x = Math.min(CHART.width - 300, Math.max(300, ship.x + Math.cos(ang) * 900));
+      const y = Math.min(CHART.height - 300, Math.max(300, ship.y + Math.sin(ang) * 900));
+      world.activeEvent = {
+        kind,
+        x,
+        y,
+        vx: Math.cos(ang + Math.PI / 2) * speed,
+        vy: Math.sin(ang + Math.PI / 2) * speed,
+        until: world.time + EVENTS.cometDuration,
+        scanned: false,
+      };
+      worldCtl.addLog('Comet crossing the chart — scan it (E) for a pristine data haul.', 'mission');
+      worldCtl.announce('COMET INBOUND — scan it for data', 5);
+    }
+    audio.event();
+  }
+
+  function stepEvent(dt) {
+    if (!world.activeEvent) {
+      if (world.time >= world.nextEventAt) spawnEvent();
+      return;
+    }
+    const ev = world.activeEvent;
+    if (ev.kind === 'flare') {
+      // The whole chart glows: light radiation everywhere until it passes.
+      shipCtl.damage(EVENTS.flareDps * dt);
+    } else if (ev.kind === 'distress') {
+      const d = Math.hypot(ev.x - ship.x, ev.y - ship.y);
+      if (d < EVENTS.distressRange) {
+        ship.credits += ev.reward;
+        world.counters.creditsEarned += ev.reward;
+        worldCtl.addLog(`Rescued the stranded crew — salvage rights paid ${ev.reward} cr.`, 'mission');
+        worldCtl.announce(`Rescue complete: +${ev.reward} cr`, 4);
+        audio.pickup();
+        world.activeEvent = null;
+        scheduleNextEvent();
+        return;
+      }
+    }
+    if (world.time >= ev.until) {
+      if (ev.kind === 'flare') worldCtl.addLog('The solar flare has passed. Radiation back to normal.', 'info');
+      if (ev.kind === 'distress') worldCtl.addLog('The distress beacon went silent — too late.', 'danger');
+      if (ev.kind === 'comet') worldCtl.addLog(ev.scanned ? 'The comet sails on, its data already aboard.' : 'The comet slipped past unscanned.', 'info');
+      world.activeEvent = null;
+      scheduleNextEvent();
+    }
+  }
+
+  function stepSkim(dt) {
+    const stats = shipCtl.stats();
+    // The nearest gas giant, not the nearest planet: a rocky neighbour
+    // sharing the skim zone must not switch the scoop off.
+    const planet = nearestOf((p) => p.type === 'gasgiant', SHIP.landRange + 80);
+    if (!planet) return;
+    const dist = Math.hypot(planet.x - ship.x, planet.y - ship.y);
+    const speed = Math.hypot(ship.vx, ship.vy);
+    if (dist > planet.radius + SKIM.pad || speed >= SKIM.maxSpeed) return;
+    if (ship.fuel >= SHIP.fuelMax) return;
+    ship.fuel = Math.min(SHIP.fuelMax, ship.fuel + stats.skimRate * dt);
+    if (!planet.skimmed) {
+      planet.skimmed = true;
+      world.counters.skimmed += 1;
+      worldCtl.addLog(`Skimming ${planet.name} — scooping hydrogen from the upper atmosphere. (${world.counters.skimmed} giants skimmed)`, 'find');
+      missions.check(world.counters, ship, worldCtl.addLog, worldCtl.announce);
+    }
+    if (world.time - lastSkimCueAt > 2.5) {
+      lastSkimCueAt = world.time;
+      audio.skim();
+    }
   }
 
   function endRun(victory, reason) {
@@ -277,6 +484,9 @@ function runGame() {
       }
     }
 
+    stepSkim(dt);
+    stepEvent(dt);
+
     if (input.take(ACTION_SCAN)) doScan();
     if (input.take(ACTION_LAND)) doLand();
     if (input.take(ACTION_DOCK)) {
@@ -330,7 +540,7 @@ function runGame() {
     } else if (screen === SCREEN_CHART) {
       if (input.take(ACTION_CHART) || input.take(ACTION_CONFIRM)) screen = SCREEN_PLAY;
     } else if (screen === SCREEN_DOCK) {
-      for (const key of ['1', '2', '3', '4', '5', '6', '7', '8']) {
+      for (const key of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']) {
         if (input.takeKey(key)) doDockAction(key);
       }
       if (input.take(ACTION_DOCK) || input.take(ACTION_CONFIRM)) {

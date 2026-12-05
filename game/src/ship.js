@@ -1,7 +1,7 @@
 // The survey ship: thrust, drift and the three gauges that decide every route —
 // fuel, hull and cargo. Upgrades bought at stations reshape these numbers.
 
-import { CHART, ECONOMY, SHIP } from './config.js';
+import { CHART, ECONOMY, SHIP, SKIM } from './config.js';
 
 export function createShip(home) {
   const ship = {
@@ -34,6 +34,11 @@ export function createShip(home) {
       scanRange: SHIP.scanRange * (scanner ? 1.8 : 1),
       dataBonus: scanner ? 1.5 : 1,
       hazardFactor: ship.upgrades.has('shield') ? 0.5 : 1,
+      // Gas-giant skimming: a bare hull sips hydrogen, the Fuel Scoop
+      // upgrade turns the same pass into a proper refuel stop.
+      skimRate: ship.upgrades.has('scoop') ? SKIM.scoopRate : SKIM.baseRate,
+      // Repair Drone: slow, steady hull regeneration while the ship lives.
+      droneRegen: ship.upgrades.has('drone') ? 0.5 : 0,
     };
   }
 
@@ -82,6 +87,11 @@ export function createShip(home) {
     ship.y += ship.vy * dt;
     ship.x = Math.min(CHART.width - 40, Math.max(40, ship.x));
     ship.y = Math.min(CHART.height - 40, Math.max(40, ship.y));
+    // The Repair Drone patches the hull a half-point per second — slow
+    // enough that a station still matters, fast enough to limp home.
+    if (s.droneRegen > 0 && ship.hull > 0) {
+      ship.hull = Math.min(SHIP.hullMax, ship.hull + s.droneRegen * dt);
+    }
     if (ship.fuel <= 0 && ship.speed < 12) ship.strandedFor += dt;
     else ship.strandedFor = 0;
     return ship.speed;

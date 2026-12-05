@@ -13,6 +13,8 @@ export function createMissions() {
     if (id === 'data200') return counters.dataSold;
     if (id === 'relics') return counters.relics;
     if (id === 'far') return Math.round(counters.farthest);
+    if (id === 'salvage5') return counters.salvaged;
+    if (id === 'skim3') return counters.skimmed;
     return 0;
   }
 

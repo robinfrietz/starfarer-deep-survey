@@ -97,5 +97,25 @@ export function createAudio() {
     tone(880, 0.28, 'square', 880, 0.3);
   }
 
-  return { wake, scan, land, pickup, alarm, fanfare, dock, boost, warning, relic, upgrade };
+  // Salvage strip: a metallic clank-and-chime as the wreck gives up its cargo.
+  function salvage() {
+    tone(392, 0.14, 'square', 392, 0.35);
+    tone(587, 0.16, 'triangle', 587, 0.4);
+    tone(1046, 0.3, 'sine', 1046, 0.35);
+  }
+
+  // Deep-space event alert: two urgent descending blips, distinct from the
+  // hazard alarm so the pilot checks the banner, not the hull gauge.
+  function event() {
+    tone(988, 0.14, 'triangle', 988, 0.5);
+    tone(659, 0.22, 'triangle', 659, 0.5);
+  }
+
+  // Atmosphere skim: a soft rising hiss-tone while hydrogen scoops in.
+  function skim() {
+    tone(300, 0.35, 'sawtooth', 640, 0.16);
+    tone(600, 0.3, 'sine', 900, 0.14);
+  }
+
+  return { wake, scan, land, pickup, alarm, fanfare, dock, boost, warning, relic, upgrade, salvage, event, skim };
 }

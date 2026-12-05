@@ -2,7 +2,7 @@
 // ship flying, and hazards that make the direct route a decision. The world also
 // owns the discovery log and the survey counters the HUD and charter read.
 
-import { CHART, HAZARD_COUNT, PLANET_TYPES, STATION_COUNT, SYSTEM_COUNT } from './config.js';
+import { CHART, EVENTS, HAZARD_COUNT, PLANET_TYPES, STATION_COUNT, STATION_PRICES, SYSTEM_COUNT, WRECKS } from './config.js';
 import { planetName, relicName, starName, stationName } from './random.js';
 
 export const EVENT_NONE = 0;
@@ -15,6 +15,26 @@ function makePlanet(rng, star, index, system) {
   const type = rng.pick(PLANET_TYPES);
   const orbit = rng.range(90, 260);
   const angle = rng.range(0, Math.PI * 2);
+  const isGiant = type.id === 'gasgiant';
+  // Moons: 0-2 small companions whose render position comes from world time
+  // (phase + time * speed), so screenshots stay deterministic per seed.
+  const moons = [];
+  const moonCount = rng.int(0, 2);
+  for (let m = 0; m < moonCount; m += 1) {
+    moons.push({
+      orbit: rng.range(1.5, 2.1),
+      radius: rng.range(3.5, 6.5),
+      speed: rng.range(0.25, 0.6) * (rng.chance(0.5) ? 1 : -1),
+      phase: rng.range(0, Math.PI * 2),
+      hue: rng.pick([210, 40, 160, 280]),
+    });
+  }
+  // Rings belong to the showpieces: every gas giant, most crystal worlds,
+  // and the odd lucky rock elsewhere.
+  const ringed = isGiant || (type.id === 'crystal' ? rng.chance(0.65) : rng.chance(0.12));
+  // Anomalies pay out on landing, so they only roll on worlds with a
+  // surface — a gas giant anomaly would promise data no landing can claim.
+  const anomalyRoll = rng.chance(0.16);
   return {
     id: `${system.id}-p${index}`,
     name: planetName(star, index),
@@ -28,13 +48,17 @@ function makePlanet(rng, star, index, system) {
     orbit,
     angle,
     orbitSpeed: rng.range(0.004, 0.014) * (rng.chance(0.5) ? 1 : -1),
-    radius: rng.range(16, 34),
+    radius: isGiant ? rng.range(40, 58) : rng.range(16, 34),
     minerals: rng.int(type.minerals[0], type.minerals[1]),
     data: rng.int(type.data[0], type.data[1]),
     scanned: false,
     landed: false,
+    skimmed: false,
+    landable: !type.noLand,
+    moons,
+    ringed,
     relic: null,
-    anomaly: rng.chance(0.16),
+    anomaly: !type.noLand && anomalyRoll,
     seed: rng.int(1, 999999),
   };
 }
@@ -91,15 +115,23 @@ export function createWorld(rng) {
       y: host.y - 90,
       systemId: host.id,
       radius: 26,
+      // Station 0 hosts the home system and pays the charter rate; the
+      // outlying docks roll their own mineral/data prices (0.7x-1.7x), so
+      // where you sell matters as much as what you haul.
+      mineralMult: i === 0 ? 1 : rng.range(STATION_PRICES.minMult, STATION_PRICES.maxMult),
+      dataMult: i === 0 ? 1 : rng.range(STATION_PRICES.minMult, STATION_PRICES.maxMult),
     });
   }
 
-  const farPlanets = [...planets].sort((a, b) => {
+  // Relics sit on far worlds — but only on worlds with a surface. A relic
+  // rolled onto a gas giant could never be landed on, and the Grand Survey
+  // would be unwinnable.
+  const farPlanets = planets.filter((p) => p.landable).sort((a, b) => {
     const da = (a.x - home.x) ** 2 + (a.y - home.y) ** 2;
     const db = (b.x - home.x) ** 2 + (b.y - home.y) ** 2;
     return db - da;
   });
-  for (let i = 0; i < 3 && i < farPlanets.length; i += 1) {
+  for (let i = 0; i < 3 && i * 7 < farPlanets.length; i += 1) {
     farPlanets[i * 7].relic = relicName(i);
     farPlanets[i * 7].anomaly = true;
   }
@@ -116,18 +148,47 @@ export function createWorld(rng) {
     });
   }
 
+  // Derelict wrecks: dead ships drifting between systems, half of them far
+  // from home where the salvage is worth the detour. One scan strips each.
+  const wrecks = [];
+  for (let i = 0; i < WRECKS.count; i += 1) {
+    let wx = rng.range(500, CHART.width - 500);
+    let wy = rng.range(500, CHART.height - 500);
+    if (i % 2 === 0) {
+      // Push every other wreck out past 2,400u from home.
+      const ang = rng.range(0, Math.PI * 2);
+      const dist = rng.range(2400, 4200);
+      wx = Math.min(CHART.width - 400, Math.max(400, home.x + Math.cos(ang) * dist));
+      wy = Math.min(CHART.height - 400, Math.max(400, home.y + Math.sin(ang) * dist));
+    }
+    wrecks.push({
+      id: `wreck-${i}`,
+      x: wx,
+      y: wy,
+      angle: rng.range(0, Math.PI * 2),
+      credits: rng.int(WRECKS.credits[0], WRECKS.credits[1]),
+      data: rng.int(WRECKS.data[0], WRECKS.data[1]),
+      salvaged: false,
+      seed: rng.int(1, 999999),
+    });
+  }
+
   const state = {
     systems,
     planets,
     stations,
     hazards,
+    wrecks,
     home,
     time: 0,
     log: [],
-    counters: { surveyed: 0, landed: 0, mineralsSold: 0, dataSold: 0, relics: 0, farthest: 0, creditsEarned: 0 },
+    counters: { surveyed: 0, landed: 0, mineralsSold: 0, dataSold: 0, relics: 0, farthest: 0, creditsEarned: 0, salvaged: 0, skimmed: 0 },
     scanPulse: null,
     message: '',
     messageUntil: 0,
+    // Deep-space event slot (flare / distress / comet), driven by main.js.
+    activeEvent: null,
+    nextEventAt: rng.range(EVENTS.minInterval, EVENTS.maxInterval),
   };
 
   function addLog(text, kind = 'info') {
@@ -166,6 +227,20 @@ export function createWorld(rng) {
     return best;
   }
 
+  function nearestWreck(x, y, maxDist) {
+    let best = null;
+    let bestD = maxDist * maxDist;
+    for (const w of wrecks) {
+      if (w.salvaged) continue;
+      const d = (w.x - x) ** 2 + (w.y - y) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = w;
+      }
+    }
+    return best;
+  }
+
   function hazardAt(x, y) {
     for (const h of hazards) {
       const d = (h.x - x) ** 2 + (h.y - y) ** 2;
@@ -188,11 +263,17 @@ export function createWorld(rng) {
       state.scanPulse.r += dt * 260;
       if (state.scanPulse.r > state.scanPulse.max) state.scanPulse = null;
     }
+    // A comet event drifts in a straight line until it expires.
+    const ev = state.activeEvent;
+    if (ev && ev.kind === 'comet') {
+      ev.x += ev.vx * dt;
+      ev.y += ev.vy * dt;
+    }
   }
 
   addLog(`Survey charter accepted. Home port: ${stations[0].name}.`, 'mission');
   addLog('Fly with WASD or arrows. Hold mouse to burn toward the cursor.', 'info');
   addLog('Press E near a planet to scan it. Press F, slow, to land.', 'info');
 
-  return { state, addLog, announce, nearestPlanet, nearestStation, hazardAt, step };
+  return { state, addLog, announce, nearestPlanet, nearestStation, nearestWreck, hazardAt, step };
 }

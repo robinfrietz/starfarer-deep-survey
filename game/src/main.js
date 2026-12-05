@@ -84,6 +84,17 @@ function runGame() {
   let lowFuelWarned = false;
   let lowHullWarned = false;
   let lastSkimCueAt = -10;
+  // Frames left in which the game-over/victory screen still drains
+  // CONFIRM instead of restarting (see endRun and the frame loop).
+  let endGraceFrames = 0;
+
+  // Every screen change drops one-shot input queued on the old screen, so
+  // a click meant for flying (or a dock digit pressed mid-flight) can never
+  // fire on whichever screen happens to come next.
+  function setScreen(next) {
+    screen = next;
+    input.flush();
+  }
 
   // Nearest planet matching a rule (unscanned, landable, gas giant…), so a
   // worked-out neighbour never blocks the scan/land/skim the player means.
@@ -433,7 +444,14 @@ function runGame() {
 
   function endRun(victory, reason) {
     endReason = reason;
-    screen = victory ? SCREEN_VICTORY : SCREEN_OVER;
+    setScreen(victory ? SCREEN_VICTORY : SCREEN_OVER);
+    // This transition is game-initiated, not player-initiated: a
+    // burn-click already in flight can land in the gap after this frame
+    // renders — too late for the flush above to see it. Hold a short
+    // grace (45 frames, ~0.75 s) in which the end screen drains CONFIRM
+    // instead of reloading, so that click cannot skip the screen before
+    // the player has read it.
+    endGraceFrames = 45;
     if (world.counters.surveyed > best) {
       best = world.counters.surveyed;
       saveBest(best);
@@ -493,7 +511,7 @@ function runGame() {
       const station = worldCtl.nearestStation(ship.x, ship.y, SHIP.dockRange);
       if (station) {
         dockStation = station;
-        screen = SCREEN_DOCK;
+        setScreen(SCREEN_DOCK);
         ship.vx = 0;
         ship.vy = 0;
         audio.dock();
@@ -504,8 +522,18 @@ function runGame() {
         }
       }
     }
-    if (input.take(ACTION_CHART)) screen = SCREEN_CHART;
-    if (input.take(ACTION_PAUSE)) screen = SCREEN_PAUSED;
+    if (input.take(ACTION_CHART)) setScreen(SCREEN_CHART);
+    if (input.take(ACTION_PAUSE)) setScreen(SCREEN_PAUSED);
+
+    // Second layer under setScreen's flush: CONFIRM and the dock digits
+    // mean nothing while flying, so drop them every step instead of
+    // letting a burn-click (or a digit pressed mid-flight) sit in the
+    // queue for the whole flight, one missed flush away from firing on
+    // a later screen. Clicks meant for pause/chart/dock are queued on
+    // those screens, where stepPlay never runs, so click-resume and
+    // click-undock are unaffected.
+    input.take(ACTION_CONFIRM);
+    for (const key of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']) input.takeKey(key);
 
     missions.check(world.counters, ship, worldCtl.addLog, worldCtl.announce);
 
@@ -526,7 +554,7 @@ function runGame() {
       worldCtl.step(STEP);
       if (input.take(ACTION_CONFIRM)) {
         audio.wake();
-        screen = SCREEN_PLAY;
+        setScreen(SCREEN_PLAY);
       }
     } else if (screen === SCREEN_PLAY) {
       accumulator += elapsed;
@@ -536,19 +564,24 @@ function runGame() {
         if (screen !== SCREEN_PLAY) break;
       }
     } else if (screen === SCREEN_PAUSED) {
-      if (input.take(ACTION_PAUSE) || input.take(ACTION_CONFIRM)) screen = SCREEN_PLAY;
+      if (input.take(ACTION_PAUSE) || input.take(ACTION_CONFIRM)) setScreen(SCREEN_PLAY);
     } else if (screen === SCREEN_CHART) {
-      if (input.take(ACTION_CHART) || input.take(ACTION_CONFIRM)) screen = SCREEN_PLAY;
+      if (input.take(ACTION_CHART) || input.take(ACTION_CONFIRM)) setScreen(SCREEN_PLAY);
     } else if (screen === SCREEN_DOCK) {
       for (const key of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']) {
         if (input.takeKey(key)) doDockAction(key);
       }
       if (input.take(ACTION_DOCK) || input.take(ACTION_CONFIRM)) {
-        screen = SCREEN_PLAY;
+        setScreen(SCREEN_PLAY);
         dockStation = null;
       }
     } else if (screen === SCREEN_OVER || screen === SCREEN_VICTORY) {
-      if (input.take(ACTION_CONFIRM)) window.location.reload();
+      if (endGraceFrames > 0) {
+        endGraceFrames -= 1;
+        input.take(ACTION_CONFIRM);
+      } else if (input.take(ACTION_CONFIRM)) {
+        window.location.reload();
+      }
     }
 
     renderer.draw({

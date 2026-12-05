@@ -90,6 +90,15 @@ export function createInput(canvas) {
     return true;
   }
 
+  // Drop every one-shot press still queued. The game loop calls this on
+  // each screen change so input meant for one screen (a mouse click while
+  // flying, a dock digit pressed mid-flight) can never fire on the next.
+  // Held keys and mouse state are untouched: thrust and boost carry over.
+  function flush() {
+    pressed.clear();
+    pressedKeys.clear();
+  }
+
   function dispose() {
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
@@ -98,5 +107,5 @@ export function createInput(canvas) {
     window.removeEventListener('mouseup', onMouseUp);
   }
 
-  return { thrustVector, boosting, take, takeKey, dispose, mouse };
+  return { thrustVector, boosting, take, takeKey, flush, dispose, mouse };
 }
